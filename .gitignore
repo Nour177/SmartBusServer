@@ -1,0 +1,41 @@
+# Base de données
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Firebase credentials (NE JAMAIS COMMITER!)
+*-firebase-adminsdk*.json
+firebase-adminsdk*.json
+*.json
+!package.json
+
+# Environnement virtuel
+venv/
+env/
+ENV/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Variables d'environnement
+.env
+.env.local
+
+# Credentials Firebase (si utilisé plus tard)
+*.json
+!package.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+

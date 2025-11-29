@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard IoT - Vue d'ensemble</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="style.css">
+
+  <style>
+    .chart-container {
+      position: relative;
+      height: 300px;
+      margin-top: 1rem;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Navigation will be injected by nav.js -->
+
+  <div class="main-content">
+    <h4 class="fw-bold mb-4">📊 Vue d'ensemble</h4>
+    
+    <div id="errorMessage" class="alert alert-danger d-none mb-3" role="alert"></div>
+    <div id="noDataMessage" class="alert alert-info d-none mb-3" role="alert">
+      <i class="bi bi-info-circle"></i> Aucune donnée disponible. Les statistiques apparaîtront ici une fois que des données seront disponibles.
+    </div>
+    <div id="loadingIndicator" class="alert alert-light d-none mb-3 text-center" role="alert">
+      <div class="spinner-border spinner-border-sm me-2" role="status">
+        <span class="visually-hidden">Chargement...</span>
+      </div>
+      <span>Chargement des données...</span>
+    </div>
+
+    <!-- STAT CARDS -->
+    <div class="row g-4 mb-4">
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Total Bus</h6>
+          <div class="metric" id="totalBuses">-</div>
+          <div class="metric-sub text-muted">Bus enregistrés</div>
+        </div>
+      </div>
+
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Bus Actifs</h6>
+          <div class="metric" id="activeBuses">-</div>
+          <div class="metric-sub text-success" id="activeBusesChange">-</div>
+        </div>
+      </div>
+
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Taux de Ponctualité</h6>
+          <div class="metric" id="punctualityRate">-</div>
+          <div class="metric-sub text-success" id="punctualityInfo">-</div>
+        </div>
+      </div>
+
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Remplissage moy.</h6>
+          <div class="metric" id="avgOccupancy">-</div>
+          <div class="metric-sub text-success" id="occupancyChange">-</div>
+        </div>
+      </div>
+    </div>
+    
+    <div class="row g-4 mb-4">
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Température moy.</h6>
+          <div class="metric" id="avgTemperature">-</div>
+          <div class="metric-sub text-muted" id="tempChange">-</div>
+        </div>
+      </div>
+
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Vitesse moy.</h6>
+          <div class="metric" id="avgSpeed">-</div>
+          <div class="metric-sub text-muted">km/h</div>
+        </div>
+      </div>
+
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Retards moyens</h6>
+          <div class="metric" id="avgDelay">-</div>
+          <div class="metric-sub text-muted" id="delayInfo">-</div>
+        </div>
+      </div>
+
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>Trajets complets</h6>
+          <div class="metric" id="completedTrips">-</div>
+          <div class="metric-sub text-muted">Trajets terminés</div>
+        </div>
+      </div>
+    </div>
+    
+    <div class="row g-4 mb-4">
+      <div class="col-md-3">
+        <div class="card p-3">
+          <h6>ETA moyen (ML)</h6>
+          <div class="metric" id="avgETA">-</div>
+          <div class="metric-sub text-info" id="etaInfo">-</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- GRAPHIQUES -->
+    <div class="row g-4">
+      <div class="col-lg-8">
+        <div class="card">
+          <div class="card-header">Activité Récente (Passagers)</div>
+          <div class="card-body">
+            <div class="chart-container">
+              <canvas id="activityChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-4">
+        <div class="card">
+          <div class="card-header">Distribution des Bus</div>
+          <div class="card-body">
+            <div class="chart-container">
+              <canvas id="busDistributionChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-4 mt-2">
+      <div class="col-lg-6">
+        <div class="card">
+          <div class="card-header">Évolution de la Température</div>
+          <div class="card-body">
+            <div class="chart-container">
+              <canvas id="temperatureChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="card">
+          <div class="card-header">Évolution de la Vitesse</div>
+          <div class="card-body">
+            <div class="chart-container">
+              <canvas id="speedHistoryChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let activityChart = null;
+    let busDistributionChart = null;
+    let temperatureChart = null;
+    let speedHistoryChart = null;
+
+    // Loading state management
+    let isLoading = false;
+    
+    function showLoading() {
+      if (!isLoading) {
+        isLoading = true;
+        const cards = document.querySelectorAll('.card');
+        cards.forEach(card => {
+          card.style.opacity = '0.6';
+          card.style.pointerEvents = 'none';
+        });
+        // Show loading indicator
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        if (loadingIndicator) {
+          loadingIndicator.classList.remove('d-none');
+        }
+      }
+    }
+    
+    function hideLoading() {
+      if (isLoading) {
+        isLoading = false;
+        const cards = document.querySelectorAll('.card');
+        cards.forEach(card => {
+          card.style.opacity = '1';
+          card.style.pointerEvents = 'auto';
+        });
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        if (loadingIndicator) {
+          loadingIndicator.classList.add('d-none');
+        }
+      }
+    }
+
+    async function loadOverviewData() {
+      try {
+        showLoading();
+        
+        // Hide error messages
+        document.getElementById('errorMessage').classList.add('d-none');
+        document.getElementById('noDataMessage').classList.add('d-none');
+        
+        // Make all API calls in parallel for better performance
+        const [busesResponse, statsResponse, historyResponse] = await Promise.all([
+          fetch('/api/buses').catch(e => ({ ok: false, error: e })),
+          fetch('/api/stats').catch(e => ({ ok: false, error: e })),
+          fetch('/api/history?limit=30').catch(e => ({ ok: false, error: e }))
+        ]);
+        
+        // Process buses response
+        let allBuses = [];
+        if (busesResponse.ok && !busesResponse.error) {
+          try {
+            const busesData = await busesResponse.json();
+            if (busesData.buses && busesData.buses.length > 0) {
+              allBuses = busesData.buses;
+            }
+          } catch (e) {
+            console.warn('Erreur lors du parsing des bus:', e);
+          }
+        } else {
+          console.warn('Erreur lors de la récupération des bus:', busesResponse.error || busesResponse.status);
+        }
+        
+        // Process stats response
+        let stats = {};
+        if (statsResponse.ok && !statsResponse.error) {
+          try {
+            stats = await statsResponse.json();
+          } catch (e) {
+            console.warn('Erreur lors du parsing des stats:', e);
+          }
+        } else {
+          console.warn('Erreur lors de la récupération des stats:', statsResponse.error || statsResponse.status);
+        }
+
+        // Process history response
+        let historyData = { data: [] };
+        if (historyResponse.ok && !historyResponse.error) {
+          try {
+            historyData = await historyResponse.json();
+          } catch (e) {
+            console.warn('Erreur lors du parsing de l\'historique:', e);
+          }
+        } else {
+          console.warn('Erreur lors de la récupération de l\'historique:', historyResponse.error || historyResponse.status);
+        }
+
+        // Calculate bus counts from buses API (more accurate)
+        const history = historyData.data || [];
+        const totalBusCount = allBuses.length;
+        const activeBusCount = allBuses.filter(b => b.is_online === true).length;
+        const offlineBusCount = allBuses.filter(b => b.is_online === false).length;
+        
+        // Calculate average ETA from active buses
+        const etas = allBuses
+          .filter(b => b.is_online === true && b.eta_minutes !== undefined && b.eta_minutes !== null)
+          .map(b => b.eta_minutes);
+        const avgETA = etas.length > 0
+          ? Math.round(etas.reduce((a, b) => a + b, 0) / etas.length)
+          : null;
+        
+        // Update stat cards
+        document.getElementById('totalBuses').textContent = totalBusCount || 0;
+        document.getElementById('activeBuses').textContent = activeBusCount > 0 ? activeBusCount.toString() : '0';
+        document.getElementById('activeBusesChange').textContent = activeBusCount > 0 
+          ? `${activeBusCount} bus${activeBusCount > 1 ? ' actifs' : ' actif'}${offlineBusCount > 0 ? ` (${offlineBusCount} hors ligne)` : ''}` 
+          : 'Aucun bus';
+
+        // Calculate averages from history
+        if (history.length === 0) {
+          document.getElementById('noDataMessage').classList.remove('d-none');
+          // Set default values
+          document.getElementById('totalBuses').textContent = '0';
+          document.getElementById('activeBuses').textContent = '0';
+          document.getElementById('activeBusesChange').textContent = 'Aucun bus';
+          document.getElementById('avgTemperature').textContent = '-';
+          document.getElementById('avgOccupancy').textContent = '-';
+          document.getElementById('punctualityRate').textContent = '-';
+          document.getElementById('avgSpeed').textContent = '-';
+          document.getElementById('avgDelay').textContent = '-';
+          document.getElementById('completedTrips').textContent = '0';
+          document.getElementById('avgETA').textContent = '-';
+          document.getElementById('etaInfo').textContent = 'Aucune donnée';
+          return;
+        }
+        
+        // Process data when history exists (optimized single pass)
+        const temps = [];
+        const speeds = [];
+        const passengers = [];
+        
+        for (const h of history) {
+          const temp = h.sensors?.dht22?.temperature;
+          if (temp !== undefined && temp !== null) temps.push(temp);
+          
+          const speed = h.sensors?.gps?.speed;
+          if (speed !== undefined && speed !== null) speeds.push(speed);
+          
+          const count = h.passengers?.count || 0;
+          if (count !== undefined) passengers.push(count);
+        }
+
+        const avgTemp = temps.length > 0 
+          ? (temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)
+          : '-';
+        const avgSpeed = speeds.length > 0
+          ? (speeds.reduce((a, b) => a + b, 0) / speeds.length).toFixed(1)
+          : '-';
+        const avgPassengers = passengers.length > 0
+          ? (passengers.reduce((a, b) => a + b, 0) / passengers.length).toFixed(0)
+          : 0;
+        const maxPassengers = passengers.length > 0
+          ? Math.max(...passengers)
+          : 0;
+        const avgOccupancy = maxPassengers > 0
+          ? Math.round((avgPassengers / maxPassengers) * 100)
+          : 0;
+
+        // Calculate punctuality (optimized)
+        let punctualCount = 0;
+        let totalArrivals = 0;
+        let totalDelayMinutes = 0;
+        let completedTrips = 0;
+        
+        for (const h of history) {
+          if (h.expected_arrival_time && h.actual_arrival_time) {
+            totalArrivals++;
+            completedTrips++;
+            const expected = new Date(h.expected_arrival_time).getTime();
+            const actual = new Date(h.actual_arrival_time).getTime();
+            const delayMinutes = Math.round((actual - expected) / 60000);
+            
+            // Considéré ponctuel si arrivé dans les 2 minutes de l'heure prévue
+            if (Math.abs(delayMinutes) <= 2) {
+              punctualCount++;
+            }
+            
+            if (delayMinutes > 0) {
+              totalDelayMinutes += delayMinutes;
+            }
+          } else if (h.actual_arrival_time) {
+            completedTrips++;
+          }
+        }
+        
+        const punctualityRate = totalArrivals > 0
+          ? Math.round((punctualCount / totalArrivals) * 100)
+          : 0;
+        const avgDelay = totalArrivals > 0
+          ? Math.round(totalDelayMinutes / totalArrivals)
+          : 0;
+
+        document.getElementById('avgTemperature').textContent = avgTemp !== '-' ? avgTemp + '°C' : '-';
+        document.getElementById('tempChange').textContent = 'Moyenne calculée';
+        document.getElementById('avgSpeed').textContent = avgSpeed !== '-' ? avgSpeed : '-';
+        document.getElementById('avgOccupancy').textContent = avgOccupancy + '%';
+        document.getElementById('occupancyChange').textContent = `${avgPassengers}/${maxPassengers} passagers`;
+        document.getElementById('punctualityRate').textContent = punctualityRate + '%';
+        document.getElementById('punctualityInfo').textContent = `${punctualCount}/${totalArrivals} ponctuels`;
+        document.getElementById('avgDelay').textContent = avgDelay > 0 ? avgDelay + ' min' : '0 min';
+        document.getElementById('delayInfo').textContent = totalArrivals > 0 ? `${totalArrivals} arrivées` : 'Aucune donnée';
+        document.getElementById('completedTrips').textContent = completedTrips;
+        
+        // Update ETA average
+        if (avgETA !== null) {
+          document.getElementById('avgETA').textContent = avgETA + ' min';
+          document.getElementById('etaInfo').textContent = `${etas.length} bus avec ETA`;
+        } else {
+          document.getElementById('avgETA').textContent = '-';
+          document.getElementById('etaInfo').textContent = 'Aucun ETA disponible';
+        }
+
+        // Update charts
+        updateCharts(history);
+
+      } catch (error) {
+        console.error('Erreur lors du chargement des données:', error);
+        const errorMsg = document.getElementById('errorMessage');
+        errorMsg.textContent = `Erreur lors du chargement des données: ${error.message}`;
+        errorMsg.classList.remove('d-none');
+      } finally {
+        hideLoading();
+      }
+    }
+
+    function updateCharts(history) {
+      if (!history || history.length === 0) {
+        return;
+      }
+      
+      // Activity Chart (Passengers over time)
+      // Limit to last 15 entries for better performance
+      const recentHistory = history.slice(0, 15).reverse();
+      const labels = recentHistory.map(h => {
+        const date = new Date(h.timestamp);
+        return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      });
+      const passengerData = recentHistory.map(h => h.passengers?.count || 0);
+
+      if (!activityChart) {
+        const ctx = document.getElementById('activityChart');
+        if (ctx) {
+          activityChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+              labels: labels,
+              datasets: [{
+                label: 'Nombre de passagers',
+                data: passengerData,
+                borderColor: '#0d6efd',
+                backgroundColor: 'rgba(13,110,253,0.1)',
+                tension: 0.4,
+                fill: true
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false }
+              },
+              scales: {
+                y: { beginAtZero: true }
+              }
+            }
+          });
+        }
+      } else {
+        activityChart.data.labels = labels;
+        activityChart.data.datasets[0].data = passengerData;
+        activityChart.update('none');
+      }
+
+      // Bus Distribution Chart (optimized)
+      const busCountsMap = new Map();
+      for (const h of history) {
+        if (h.bus_id) {
+          busCountsMap.set(h.bus_id, (busCountsMap.get(h.bus_id) || 0) + 1);
+        }
+      }
+      const busIds = Array.from(busCountsMap.keys());
+      const busCounts = Array.from(busCountsMap.values());
+
+      if (busIds.length > 0) {
+        if (!busDistributionChart) {
+          const ctx = document.getElementById('busDistributionChart');
+          if (ctx) {
+            busDistributionChart = new Chart(ctx, {
+              type: 'doughnut',
+              data: {
+                labels: busIds,
+                datasets: [{
+                  data: busCounts,
+                  backgroundColor: ['#0d6efd', '#6c757d', '#198754', '#ffc107', '#dc3545', '#fd7e14', '#20c997']
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { position: 'bottom' }
+                }
+              }
+            });
+          }
+        } else {
+          busDistributionChart.data.labels = busIds;
+          busDistributionChart.data.datasets[0].data = busCounts;
+          busDistributionChart.update('none');
+        }
+      }
+
+      // Temperature Chart
+      const tempData = recentHistory
+        .map(h => h.sensors?.dht22?.temperature)
+        .filter(t => t !== undefined && t !== null);
+
+      if (tempData.length > 0) {
+        if (!temperatureChart) {
+          const ctx = document.getElementById('temperatureChart');
+          if (ctx) {
+            temperatureChart = new Chart(ctx, {
+              type: 'line',
+              data: {
+                labels: labels.slice(0, tempData.length),
+                datasets: [{
+                  label: 'Température (°C)',
+                  data: tempData,
+                  borderColor: '#dc3545',
+                  backgroundColor: 'rgba(220,53,69,0.1)',
+                  tension: 0.4,
+                  fill: true
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { display: false }
+                },
+                scales: {
+                  y: { beginAtZero: false }
+                }
+              }
+            });
+          }
+        } else {
+          temperatureChart.data.labels = labels.slice(0, tempData.length);
+          temperatureChart.data.datasets[0].data = tempData;
+          temperatureChart.update('none');
+        }
+      }
+
+      // Speed History Chart
+      const speedData = recentHistory
+        .map(h => h.sensors?.gps?.speed)
+        .filter(s => s !== undefined && s !== null);
+
+      if (speedData.length > 0) {
+        if (!speedHistoryChart) {
+          const ctx = document.getElementById('speedHistoryChart');
+          if (ctx) {
+            speedHistoryChart = new Chart(ctx, {
+              type: 'line',
+              data: {
+                labels: labels.slice(0, speedData.length),
+                datasets: [{
+                  label: 'Vitesse (km/h)',
+                  data: speedData,
+                  borderColor: '#198754',
+                  backgroundColor: 'rgba(25,135,84,0.1)',
+                  tension: 0.4,
+                  fill: true
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { display: false }
+                },
+                scales: {
+                  y: { beginAtZero: true }
+                }
+              }
+            });
+          }
+        } else {
+          speedHistoryChart.data.labels = labels.slice(0, speedData.length);
+          speedHistoryChart.data.datasets[0].data = speedData;
+          speedHistoryChart.update('none');
+        }
+      }
+    }
+
+    // Load data on page load
+    loadOverviewData();
+    
+    // Refresh every 15 seconds (reduced frequency for better performance)
+    let refreshInterval = setInterval(loadOverviewData, 15000);
+    
+    // Pause refresh when page is hidden, resume when visible
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        clearInterval(refreshInterval);
+      } else {
+        refreshInterval = setInterval(loadOverviewData, 15000);
+        loadOverviewData(); // Load immediately when page becomes visible
+      }
+    });
+  </script>
+
+  <!-- Shared Navigation -->
+  <script src="nav.js"></script>
+</body>
+</html>

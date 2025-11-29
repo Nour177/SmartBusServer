@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard IoT - Gestion des Bus</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="style.css">
+
+  <style>
+    .chart-container {
+      position: relative;
+      height: 250px;
+      margin-top: 1rem;
+    }
+    
+    .bus-card {
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    
+    .bus-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(0,0,0,0.15) !important;
+    }
+    
+    .bus-card.selected {
+      border: 2px solid #667eea;
+    }
+  </style>
+</head>
+<body>
+  <!-- Navigation will be injected by nav.js -->
+
+  <div class="main-content">
+    <h4 class="fw-bold mb-4">🚌 Gestion des Bus</h4>
+    
+    <div class="mb-3">
+      <div class="row g-2">
+        <div class="col-md-4">
+          <label class="form-label">Station de départ</label>
+          <select class="form-select" id="filterDeparture">
+            <option value="">Toutes les stations</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Station d'arrivée</label>
+          <select class="form-select" id="filterArrival">
+            <option value="">Toutes les stations</option>
+          </select>
+        </div>
+        <div class="col-md-4 d-flex align-items-end">
+          <button class="btn btn-primary w-100" onclick="applyFilters()">
+            <i class="bi bi-funnel"></i> Filtrer
+          </button>
+        </div>
+      </div>
+    </div>
+    
+    <div id="errorMessage" class="alert alert-danger d-none mb-3" role="alert"></div>
+    <div id="noDataMessage" class="alert alert-info d-none mb-3" role="alert">
+      <i class="bi bi-info-circle"></i> Aucun bus trouvé. Les bus apparaîtront ici une fois qu'ils enverront des données.
+    </div>
+
+    <div class="row g-4">
+      <!-- Liste des bus -->
+      <div class="col-lg-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header">
+            <h6 class="mb-0">Liste des bus disponibles</h6>
+          </div>
+          <div class="card-body" id="busList">
+            <div class="text-center">
+              <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Chargement...</span>
+              </div>
+              <p class="text-muted mt-2">Chargement des bus...</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Statistiques du bus -->
+      <div class="col-lg-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header">
+            <h6 class="mb-0">Statistiques du bus</h6>
+          </div>
+          <div class="card-body" id="statsPanel">
+            <p class="text-muted">Sélectionnez un bus pour voir ses statistiques détaillées.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let charts = [];
+    let selectedBusId = null;
+    let allBuses = [];
+    let allStations = new Set();
+
+    // Récupérer le bus depuis l'URL si présent
+    const urlParams = new URLSearchParams(window.location.search);
+    const busFromUrl = urlParams.get('bus');
+    if (busFromUrl) {
+      selectedBusId = busFromUrl;
+    }
+
+    async function loadBuses() {
+      try {
+        // Hide error messages
+        document.getElementById('errorMessage').classList.add('d-none');
+        document.getElementById('noDataMessage').classList.add('d-none');
+        
+        // Récupérer tous les bus avec leur statut (en ligne/hors ligne) via l'endpoint /api/buses
+        let buses = [];
+        try {
+          const busesResponse = await fetch('/api/buses');
+          if (busesResponse.ok) {
+            const busesData = await busesResponse.json();
+            if (busesData.buses && busesData.buses.length > 0) {
+              buses = busesData.buses;
+            }
+          }
+        } catch (e) {
+          console.warn('Erreur lors de la récupération des bus:', e);
+        }
+        
+        // Store all buses for filtering
+        allBuses = buses;
+        
+        // Extract unique stations from buses
+        allStations.clear();
+        buses.forEach(bus => {
+          if (bus.station_departure && bus.station_departure.trim() !== '') {
+            allStations.add(bus.station_departure);
+          }
+          if (bus.station_arrival && bus.station_arrival.trim() !== '') {
+            allStations.add(bus.station_arrival);
+          }
+        });
+        
+        // Si aucune station trouvée, chercher dans l'historique
+        if (allStations.size === 0) {
+          console.warn('Aucune station trouvée dans les données des bus, recherche dans l\'historique...');
+          try {
+            const historyResponse = await fetch('/api/history?limit=200');
+            if (historyResponse.ok) {
+              const historyData = await historyResponse.json();
+              if (historyData.data && historyData.data.length > 0) {
+                historyData.data.forEach(item => {
+                  if (item.station_departure && item.station_departure.trim() !== '') {
+                    allStations.add(item.station_departure);
+                  }
+                  if (item.station_arrival && item.station_arrival.trim() !== '') {
+                    allStations.add(item.station_arrival);
+                  }
+                });
+                if (allStations.size > 0) {
+                  console.log('Stations trouvées dans l\'historique:', Array.from(allStations).sort());
+                } else {
+                  // Si toujours aucune station, utiliser les stations par défaut de la simulation
+                  const defaultStations = [
+                    "Tunis Centre", "Ariana", "La Marsa", "Carthage", "Sidi Bou Said",
+                    "Bizerte", "Beja", "Jendouba", "Le Kef", "Siliana",
+                    "Sousse", "Monastir", "Mahdia", "Sfax", "Gabes"
+                  ];
+                  defaultStations.forEach(s => allStations.add(s));
+                  console.log('Utilisation des stations par défaut:', Array.from(allStations).sort());
+                }
+              }
+            }
+          } catch (e) {
+            console.warn('Erreur lors de la récupération de l\'historique pour les stations:', e);
+            // En cas d'erreur, utiliser les stations par défaut
+            const defaultStations = [
+              "Tunis Centre", "Ariana", "La Marsa", "Carthage", "Sidi Bou Said",
+              "Bizerte", "Beja", "Jendouba", "Le Kef", "Siliana",
+              "Sousse", "Monastir", "Mahdia", "Sfax", "Gabes"
+            ];
+            defaultStations.forEach(s => allStations.add(s));
+          }
+        }
+        
+        // Populate station filters
+        populateStationFilters();
+        
+        // Apply filters
+        applyFilters();
+        
+        // Auto-select bus from URL or first bus
+        if (selectedBusId && buses.some(b => b.bus_id === selectedBusId)) {
+          console.log(`Sélection automatique du bus depuis l'URL: ${selectedBusId}`);
+          selectBus(selectedBusId);
+        } else if (!selectedBusId && buses.length > 0) {
+          console.log(`Sélection automatique du premier bus: ${buses[0].bus_id}`);
+          selectBus(buses[0].bus_id);
+        } else if (selectedBusId) {
+          console.warn(`Le bus ${selectedBusId} depuis l'URL n'a pas été trouvé dans la liste des bus disponibles`);
+          document.getElementById('statsPanel').innerHTML = 
+            `<div class="alert alert-warning">
+              <i class="bi bi-exclamation-triangle"></i> Le bus ${selectedBusId} n'a pas été trouvé.
+            </div>`;
+        }
+      } catch (error) {
+        console.error('Erreur lors du chargement des bus:', error);
+        const errorMsg = document.getElementById('errorMessage');
+        errorMsg.textContent = `Erreur lors du chargement des bus: ${error.message}`;
+        errorMsg.classList.remove('d-none');
+        document.getElementById('busList').innerHTML = 
+          '<p class="text-danger">Erreur lors du chargement des bus.</p>';
+      }
+    }
+
+    function populateStationFilters() {
+      const departureSelect = document.getElementById('filterDeparture');
+      const arrivalSelect = document.getElementById('filterArrival');
+      
+      if (!departureSelect || !arrivalSelect) {
+        console.error('Les éléments select pour les stations n\'ont pas été trouvés');
+        return;
+      }
+      
+      // Clear existing options (keep "Toutes")
+      while (departureSelect.children.length > 1) departureSelect.removeChild(departureSelect.lastChild);
+      while (arrivalSelect.children.length > 1) arrivalSelect.removeChild(arrivalSelect.lastChild);
+      
+      // Add stations
+      const stationsArray = Array.from(allStations).filter(s => s && s.trim() !== '').sort();
+      console.log('Remplissage des filtres de station avec:', stationsArray, 'stations trouvées');
+      
+      if (stationsArray.length === 0) {
+        console.warn('Aucune station disponible pour le filtre - utilisation des stations par défaut');
+        // Utiliser les stations par défaut si aucune n'est trouvée
+        const defaultStations = [
+          "Tunis Centre", "Ariana", "La Marsa", "Carthage", "Sidi Bou Said",
+          "Bizerte", "Beja", "Jendouba", "Le Kef", "Siliana",
+          "Sousse", "Monastir", "Mahdia", "Sfax", "Gabes"
+        ];
+        defaultStations.forEach(station => {
+          const opt1 = document.createElement('option');
+          opt1.value = station;
+          opt1.textContent = station;
+          departureSelect.appendChild(opt1);
+          
+          const opt2 = document.createElement('option');
+          opt2.value = station;
+          opt2.textContent = station;
+          arrivalSelect.appendChild(opt2);
+        });
+        console.log('Stations par défaut ajoutées aux filtres');
+        return;
+      }
+      
+      stationsArray.forEach(station => {
+        const opt1 = document.createElement('option');
+        opt1.value = station;
+        opt1.textContent = station;
+        departureSelect.appendChild(opt1);
+        
+        const opt2 = document.createElement('option');
+        opt2.value = station;
+        opt2.textContent = station;
+        arrivalSelect.appendChild(opt2);
+      });
+      
+      console.log('Filtres de station remplis:', {
+        départ: departureSelect.children.length - 1,
+        arrivée: arrivalSelect.children.length - 1
+      });
+    }
+    
+    function applyFilters() {
+      const departure = document.getElementById('filterDeparture').value;
+      const arrival = document.getElementById('filterArrival').value;
+      
+      let filteredBuses = allBuses;
+      
+      if (departure) {
+        filteredBuses = filteredBuses.filter(bus => bus.station_departure === departure);
+      }
+      
+      if (arrival) {
+        filteredBuses = filteredBuses.filter(bus => bus.station_arrival === arrival);
+      }
+      
+      if (filteredBuses.length === 0) {
+        document.getElementById('noDataMessage').classList.remove('d-none');
+        document.getElementById('busList').innerHTML = 
+          '<p class="text-muted">Aucun bus ne correspond aux filtres sélectionnés.</p>';
+        return;
+      }
+      
+      document.getElementById('noDataMessage').classList.add('d-none');
+      displayBuses(filteredBuses);
+    }
+    
+    function displayBuses(buses) {
+      const busList = document.getElementById('busList');
+      
+      if (buses.length === 0) {
+        busList.innerHTML = '<p class="text-muted">Aucun bus disponible.</p>';
+        return;
+      }
+
+      busList.innerHTML = '';
+      
+      buses.forEach(bus => {
+        const card = document.createElement('div');
+        const passengers = bus.passengers || {};
+        const count = passengers.count || 0;
+        const max = passengers.max || 0;
+        const occupancy = max > 0 ? Math.round((count / max) * 100) : 0;
+        const gps = bus.sensors?.gps || {};
+        const location = gps.latitude && gps.longitude 
+          ? `${gps.latitude.toFixed(4)}, ${gps.longitude.toFixed(4)}`
+          : 'Position inconnue';
+        
+        // Afficher l'ETA si disponible
+        const eta = bus.eta_minutes;
+        const etaDisplay = eta !== undefined && eta !== null
+          ? `<p class="mb-1"><i class="bi bi-clock"></i> <strong>ETA :</strong> <span class="badge bg-info">${Math.round(eta)} min</span></p>`
+          : '';
+        
+        card.className = `card mb-3 shadow-sm border-0 bus-card ${selectedBusId === bus.bus_id ? 'selected' : ''}`;
+        const stationInfo = bus.station_departure && bus.station_arrival 
+          ? `<p class="mb-1"><i class="bi bi-arrow-right-circle"></i> <strong>Trajet :</strong> ${bus.station_departure} → ${bus.station_arrival}</p>`
+          : '';
+        card.innerHTML = `
+          <div class="card-body">
+            <h5 class="card-title text-primary mb-2">
+              <i class="bi bi-bus-front"></i> ${bus.bus_id}
+            </h5>
+            ${stationInfo}
+            <p class="mb-1">
+              <i class="bi bi-geo-alt"></i> <strong>Position :</strong> ${location}
+            </p>
+            <p class="mb-1">
+              <i class="bi bi-people"></i> <strong>Occupants :</strong> ${count}/${max} 
+              <span class="badge ${occupancy > 80 ? 'bg-danger' : occupancy > 50 ? 'bg-warning' : 'bg-success'}">
+                ${occupancy}%
+              </span>
+            </p>
+            ${gps.speed ? `<p class="mb-1"><i class="bi bi-speedometer2"></i> <strong>Vitesse :</strong> ${gps.speed.toFixed(1)} km/h</p>` : ''}
+            ${etaDisplay}
+          </div>
+        `;
+        
+        card.addEventListener('click', () => selectBus(bus.bus_id));
+        busList.appendChild(card);
+      });
+    }
+
+    async function selectBus(busId) {
+      selectedBusId = busId;
+      
+      // Update UI
+      document.querySelectorAll('.bus-card').forEach(card => {
+        card.classList.remove('selected');
+      });
+      document.querySelectorAll('.bus-card').forEach(card => {
+        if (card.textContent.includes(busId)) {
+          card.classList.add('selected');
+        }
+      });
+
+      try {
+        // Get history for this bus ONLY
+        let history = [];
+        try {
+          const historyResponse = await fetch(`/api/history?bus_id=${encodeURIComponent(busId)}&limit=50`);
+          if (historyResponse.ok) {
+            const historyData = await historyResponse.json();
+            history = (historyData.data || []).filter(h => h.bus_id === busId);
+            console.log(`Historique récupéré pour ${busId}:`, history.length, 'entrées');
+          }
+        } catch (e) {
+          console.warn('Erreur lors de la récupération de l\'historique:', e);
+        }
+
+        // Get stats (optional, can work without it)
+        let stats = {};
+        try {
+          const statsResponse = await fetch(`/api/stats?bus_id=${encodeURIComponent(busId)}`);
+          if (statsResponse.ok) {
+            stats = await statsResponse.json();
+          }
+        } catch (e) {
+          console.warn('Erreur lors de la récupération des stats:', e);
+        }
+
+        // Get latest (required) - ONLY for this specific bus
+        const latestResponse = await fetch(`/api/latest?bus_id=${encodeURIComponent(busId)}`);
+        if (!latestResponse.ok) {
+          if (latestResponse.status === 404) {
+            document.getElementById('statsPanel').innerHTML = 
+              `<div class="alert alert-info">
+                <i class="bi bi-info-circle"></i> Aucune donnée trouvée pour ${busId}
+              </div>`;
+            return;
+          }
+          const errorText = await latestResponse.text();
+          throw new Error(`Erreur ${latestResponse.status}: ${errorText}`);
+        }
+        const latest = await latestResponse.json();
+
+        // Vérifier que les données correspondent bien au bus sélectionné
+        if (!latest || !latest.bus_id || latest.bus_id !== busId) {
+          console.warn(`Données reçues pour un autre bus. Attendu: ${busId}, Reçu: ${latest?.bus_id}`);
+          document.getElementById('statsPanel').innerHTML = 
+            `<div class="alert alert-warning">
+              <i class="bi bi-exclamation-triangle"></i> Les données reçues ne correspondent pas au bus ${busId}
+            </div>`;
+          return;
+        }
+        
+        console.log(`Données latest récupérées pour ${busId}:`, latest);
+
+        displayBusStats(busId, latest, history, stats);
+      } catch (error) {
+        console.error('Erreur lors du chargement des statistiques:', error);
+        document.getElementById('statsPanel').innerHTML = 
+          `<div class="alert alert-danger">
+            <i class="bi bi-exclamation-triangle"></i> Erreur lors du chargement des statistiques: ${error.message}
+            <br><small>Vérifiez que Firestore a les index nécessaires configurés.</small>
+          </div>`;
+      }
+    }
+
+    function displayBusStats(busId, latest, history, stats) {
+      const statsPanel = document.getElementById('statsPanel');
+      const passengers = latest.passengers || {};
+      const gps = latest.sensors?.gps || {};
+      const dht22 = latest.sensors?.dht22 || {};
+      const eta = latest.eta_minutes;
+      
+      // Afficher l'ETA si disponible
+      const etaDisplay = eta !== undefined && eta !== null
+        ? `<div class="alert alert-info mb-3">
+            <i class="bi bi-clock-history"></i> <strong>Temps d'arrivée estimé (ML) :</strong> 
+            <span class="badge bg-info fs-6">${Math.round(eta)} minutes</span>
+          </div>`
+        : '';
+      
+      // Vérifier que les données correspondent bien au bus sélectionné
+      if (latest.bus_id !== busId) {
+        console.error(`Erreur: Les données ne correspondent pas. Bus attendu: ${busId}, Bus reçu: ${latest.bus_id}`);
+        statsPanel.innerHTML = `
+          <div class="alert alert-danger">
+            <i class="bi bi-exclamation-triangle"></i> Erreur: Les données ne correspondent pas au bus sélectionné.
+          </div>
+        `;
+        return;
+      }
+      
+      statsPanel.innerHTML = `
+        <h4 class="text-primary mb-3">
+          <i class="bi bi-bus-front"></i> Bus ${busId}
+          <span class="badge bg-success ms-2">Données spécifiques</span>
+        </h4>
+        
+        ${etaDisplay}
+        
+        <div class="row mb-3">
+          <div class="col-6">
+            <p><i class="bi bi-people"></i> <strong>Passagers :</strong> ${passengers.count || 0}/${passengers.max || 0}</p>
+            <p><i class="bi bi-speedometer2"></i> <strong>Vitesse :</strong> ${gps.speed ? gps.speed.toFixed(1) + ' km/h' : 'N/A'}</p>
+          </div>
+          <div class="col-6">
+            <p><i class="bi bi-thermometer-half"></i> <strong>Température :</strong> ${dht22.temperature ? dht22.temperature.toFixed(1) + '°C' : 'N/A'}</p>
+            <p><i class="bi bi-droplet"></i> <strong>Humidité :</strong> ${dht22.humidity ? dht22.humidity.toFixed(1) + '%' : 'N/A'}</p>
+          </div>
+        </div>
+
+        <div class="chart-container">
+          <h6>Température (°C)</h6>
+          <canvas id="tempChart"></canvas>
+        </div>
+
+        <div class="chart-container">
+          <h6>Vitesse (km/h)</h6>
+          <canvas id="speedChart"></canvas>
+        </div>
+
+        <div class="chart-container">
+          <h6>Taux de remplissage (%)</h6>
+          <canvas id="occupancyChart"></canvas>
+        </div>
+      `;
+
+      // Destroy old charts
+      charts.forEach(c => {
+        try {
+          c.destroy();
+        } catch (e) {
+          console.warn('Erreur lors de la destruction d\'un graphique:', e);
+        }
+      });
+      charts = [];
+
+      // Prepare data - prendre plus de données pour avoir un historique visible
+      // Filtrer pour s'assurer que toutes les données sont bien pour ce bus
+      let recentHistory = history
+        .filter(h => h.bus_id === busId)
+        .slice(0, 30)
+        .reverse();
+      
+      // Si l'historique est vide, utiliser au moins les données latest (vérifier que c'est le bon bus)
+      if (recentHistory.length === 0 && latest && latest.bus_id === busId) {
+        recentHistory = [latest];
+      }
+      
+      console.log(`Données préparées pour graphiques de ${busId}:`, {
+        historyLength: history.length,
+        filteredHistoryLength: recentHistory.length,
+        allForThisBus: recentHistory.every(h => h.bus_id === busId)
+      });
+      
+      // Créer les labels de temps
+      const labels = recentHistory.map((h, index) => {
+        try {
+          if (h.timestamp) {
+            const date = new Date(h.timestamp);
+            if (!isNaN(date.getTime())) {
+              return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            }
+          }
+          return `Point ${index + 1}`;
+        } catch (e) {
+          return `Point ${index + 1}`;
+        }
+      });
+      
+      console.log('Données pour graphiques:', {
+        busId,
+        historyLength: history.length,
+        recentHistoryLength: recentHistory.length,
+        labelsCount: labels.length
+      });
+
+      // Temperature chart
+      const tempData = recentHistory
+        .map(h => h.sensors?.dht22?.temperature)
+        .filter(t => t !== undefined && t !== null);
+      
+      // Si pas de données de température dans l'historique, utiliser la valeur latest
+      if (tempData.length === 0 && dht22.temperature !== undefined && dht22.temperature !== null) {
+        tempData.push(dht22.temperature);
+      }
+
+      const tempCtx = document.getElementById('tempChart');
+      if (tempCtx) {
+        if (tempData.length > 0) {
+          charts.push(
+            new Chart(tempCtx, {
+              type: 'line',
+              data: {
+                labels: labels.slice(0, tempData.length),
+                datasets: [{
+                  label: 'Température',
+                  data: tempData,
+                  borderColor: '#dc3545',
+                  backgroundColor: 'rgba(220,53,69,0.15)',
+                  tension: 0.4,
+                  fill: true
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: false } }
+              }
+            })
+          );
+        } else {
+          // Afficher un message si pas de données
+          tempCtx.parentElement.innerHTML = '<p class="text-muted text-center">Aucune donnée de température disponible</p>';
+        }
+      }
+
+      // Speed chart
+      const speedData = recentHistory
+        .map(h => h.sensors?.gps?.speed)
+        .filter(s => s !== undefined && s !== null);
+      
+      // Si pas de données de vitesse dans l'historique, utiliser la valeur latest
+      if (speedData.length === 0 && gps.speed !== undefined && gps.speed !== null) {
+        speedData.push(gps.speed);
+      }
+
+      const speedCtx = document.getElementById('speedChart');
+      if (speedCtx) {
+        if (speedData.length > 0) {
+          charts.push(
+            new Chart(speedCtx, {
+              type: 'line',
+              data: {
+                labels: labels.slice(0, speedData.length),
+                datasets: [{
+                  label: 'Vitesse',
+                  data: speedData,
+                  borderColor: '#0d6efd',
+                  backgroundColor: 'rgba(13,110,253,0.15)',
+                  tension: 0.4,
+                  fill: true
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true } }
+              }
+            })
+          );
+        } else {
+          // Afficher un message si pas de données
+          speedCtx.parentElement.innerHTML = '<p class="text-muted text-center">Aucune donnée de vitesse disponible</p>';
+        }
+      }
+
+      // Occupancy chart
+      const maxPassengers = Math.max(...recentHistory.map(h => h.passengers?.max || 0), passengers.max || 1);
+      const occupancyData = recentHistory.map(h => {
+        const count = h.passengers?.count || 0;
+        const max = h.passengers?.max || maxPassengers;
+        return max > 0 ? Math.round((count / max) * 100) : 0;
+      });
+      
+      // Si pas de données dans l'historique, utiliser la valeur latest
+      if (occupancyData.length === 0 && passengers.count !== undefined && passengers.max > 0) {
+        occupancyData.push(Math.round((passengers.count / passengers.max) * 100));
+      }
+
+      const occCtx = document.getElementById('occupancyChart');
+      if (occCtx) {
+        if (occupancyData.length > 0) {
+          charts.push(
+            new Chart(occCtx, {
+              type: 'line',
+              data: {
+                labels: labels.slice(0, occupancyData.length),
+                datasets: [{
+                  label: 'Remplissage',
+                  data: occupancyData,
+                  borderColor: '#198754',
+                  backgroundColor: 'rgba(25,135,84,0.15)',
+                  tension: 0.4,
+                  fill: true
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { 
+                  y: { 
+                    beginAtZero: true,
+                    max: 100,
+                    title: { display: true, text: 'Pourcentage (%)' }
+                  }
+                }
+              }
+            })
+          );
+        } else {
+          // Afficher un message si pas de données
+          occCtx.parentElement.innerHTML = '<p class="text-muted text-center">Aucune donnée de remplissage disponible</p>';
+        }
+      }
+      
+      console.log('Graphiques créés:', charts.length, 'pour', busId);
+      console.log('Données des graphiques:', {
+        tempData: tempData.length,
+        speedData: speedData.length,
+        occupancyData: occupancyData.length,
+        labels: labels.length
+      });
+      
+      // Si aucun graphique n'a été créé, afficher un message
+      if (charts.length === 0) {
+        console.warn('Aucun graphique créé pour', busId);
+        const statsPanel = document.getElementById('statsPanel');
+        const existingContent = statsPanel.innerHTML;
+        statsPanel.innerHTML = existingContent + 
+          '<div class="alert alert-warning mt-3">' +
+          '<i class="bi bi-exclamation-triangle"></i> Aucune donnée disponible pour les graphiques. ' +
+          'Les graphiques apparaîtront lorsque des données seront disponibles.' +
+          '</div>';
+      }
+    }
+
+    // Variable pour stocker l'intervalle de rafraîchissement des graphiques
+    let chartRefreshInterval = null;
+    
+    // Fonction pour rafraîchir les graphiques du bus sélectionné
+    async function refreshSelectedBusCharts() {
+      if (selectedBusId) {
+        try {
+          // Récupérer les nouvelles données UNIQUEMENT pour le bus sélectionné
+          const [latestResponse, historyResponse] = await Promise.all([
+            fetch(`/api/latest?bus_id=${encodeURIComponent(selectedBusId)}`),
+            fetch(`/api/history?bus_id=${encodeURIComponent(selectedBusId)}&limit=50`)
+          ]);
+          
+          if (latestResponse.ok && historyResponse.ok) {
+            const latest = await latestResponse.json();
+            const historyData = await historyResponse.json();
+            // Filtrer pour s'assurer que seules les données de ce bus sont utilisées
+            const history = (historyData.data || []).filter(h => h.bus_id === selectedBusId);
+            
+            // Mettre à jour les graphiques avec les nouvelles données SEULEMENT si c'est le bon bus
+            if (latest && latest.bus_id === selectedBusId) {
+              displayBusStats(selectedBusId, latest, history, {});
+            } else {
+              console.warn(`Données reçues pour un autre bus lors du rafraîchissement. Attendu: ${selectedBusId}, Reçu: ${latest?.bus_id}`);
+            }
+          }
+        } catch (e) {
+          console.warn('Erreur lors du rafraîchissement des graphiques:', e);
+        }
+      }
+    }
+    
+    // Load buses on page load
+    loadBuses();
+    
+    // Refresh bus list every 5 seconds
+    setInterval(loadBuses, 5000);
+    
+    // Refresh charts every 3 seconds if a bus is selected (temps réel)
+    setInterval(() => {
+      if (selectedBusId) {
+        refreshSelectedBusCharts();
+      }
+    }, 3000);
+  </script>
+
+  <!-- Shared Navigation -->
+  <script src="nav.js"></script>
+</body>
+</html>
